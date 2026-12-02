@@ -22,13 +22,10 @@ public class MainActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView status;
-    private Button close, view, reset, settings;
-    private LinearLayout row1, row2;
+    private Button reset;
     private GraphView graph;
     private SessionView stats;
     private SensorView sensors;
-    private Session lastFinished;
-    private boolean showFinished;
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
@@ -52,21 +49,14 @@ public class MainActivity extends Activity {
         title.setPadding(0, 0, 0, pad / 4);
         root.addView(title);
 
-        row1 = new LinearLayout(this);
-        row2 = new LinearLayout(this);
-        view = button(row1, v -> { showFinished = !showFinished; update(); });
-        reset = button(row1, v -> { ChargeService.send(this, ChargeService.ACTION_RESET); handler.postDelayed(this::update, 300); });
+        LinearLayout row = new LinearLayout(this);
+        reset = button(row, v -> { ChargeService.send(this, ChargeService.ACTION_RESET); handler.postDelayed(this::update, 300); });
         reset.setText(R.string.reset);
-        settings = button(row2, v -> startActivity(new Intent(this, SettingsActivity.class)));
-        settings.setText(R.string.settings);
-        close = button(row2, v -> quit());
-        close.setText(R.string.close);
-        LinearLayout.LayoutParams rowLp1 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowLp1.topMargin = pad / 4;
-        LinearLayout.LayoutParams rowLp2 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowLp2.topMargin = pad / 4;
-        root.addView(row1, rowLp1);
-        root.addView(row2, rowLp2);
+        button(row, v -> startActivity(new Intent(this, SettingsActivity.class))).setText(R.string.settings);
+        button(row, v -> quit()).setText(R.string.close);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = pad / 4;
+        root.addView(row, rowLp);
 
         status = new TextView(this);
         status.setTextSize(14);
@@ -142,26 +132,13 @@ public class MainActivity extends Activity {
     void update() {
         if (status == null) return;
         Session live = ChargeService.live, fin = ChargeService.finished;
-        if (fin != lastFinished) { lastFinished = fin; showFinished = fin != null; }   // a charge just ended: show it
-        if (fin == null) showFinished = false;
-        Session s = showFinished ? fin : live;
-        if (!ChargeService.running && live == null && fin == null) status.setText(R.string.status_stopped);
-        else if (showFinished) status.setText(R.string.status_finished);
+        Session s = fin != null ? fin : live;
+        if (fin != null) status.setText(R.string.status_finished);
         else if (live == null) status.setText(R.string.status_stopped);
         else status.setText(live.charge ? R.string.status_charging : R.string.status_discharging);
         graph.setSession(s);
-        stats.show(s, showFinished, Prefs.capacity(this));
-        view.setText(showFinished ? R.string.view_live : R.string.view_finished);
+        stats.show(s, fin != null, Prefs.capacity(this));
         reset.setEnabled(ChargeService.running);
-        // When a finished charge exists, row1 is 充電結果/放電記録 + リセット; otherwise only row2 (リセット is moved there).
-        if (fin != null) {
-            if (view.getParent() != row1) { row2.removeView(view); row1.addView(view, 0); }
-            if (reset.getParent() != row1) { row2.removeView(reset); row1.addView(reset); }
-            row1.setVisibility(View.VISIBLE);
-        } else {
-            row1.setVisibility(View.GONE);
-            if (reset.getParent() != row2) { row1.removeView(reset); row2.addView(reset, 0); }
-        }
         sensors.show(s);
     }
 }

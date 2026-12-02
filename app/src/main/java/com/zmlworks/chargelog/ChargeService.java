@@ -1,5 +1,6 @@
 package com.zmlworks.chargelog;
 
+import android.app.ActivityManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -17,16 +18,18 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.Process;
 import android.os.SystemClock;
 
 /**
  * Foreground service that records the battery in memory for as long as the app is running. Unplugged it records a
  * discharge session; plugging in throws that away and starts a charge session; unplugging keeps the finished charge as
- * {@link #finished} and starts a new discharge session. Nothing is written to storage. Recording is only ended by
- * {@link #ACTION_STOP} (the close button), which also tears down the notification.
+ * {@link #finished} and records nothing more. Nothing is written to storage. Recording is only ended by
+ * {@link #ACTION_STOP} (the close button) or {@link #ACTION_DISMISS} (the notification swiped away), which also tear
+ * down the notification.
  */
 public final class ChargeService extends Service {
-    static final String ACTION_STOP = "stop", ACTION_RESET = "reset";
+    static final String ACTION_STOP = "stop", ACTION_RESET = "reset", ACTION_DISMISS = "dismiss";
     private static final String CHANNEL = "charge";
     private static final int NOTIF = 1;
 
@@ -110,10 +113,14 @@ public final class ChargeService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String a = intent == null ? null : intent.getAction();
-        if (ACTION_STOP.equals(a) || userQuit) {
+        if (ACTION_STOP.equals(a) || ACTION_DISMISS.equals(a) || userQuit) {
             userQuit = true;
             shutdown();
             stopSelf();
+            if (ACTION_DISMISS.equals(a)) {   // no activity to do it: remove the task and end the process too
+                for (ActivityManager.AppTask t : getSystemService(ActivityManager.class).getAppTasks()) t.finishAndRemoveTask();
+                handler.postDelayed(() -> Process.killProcess(Process.myPid()), 200);
+            }
             return START_NOT_STICKY;
         }
         if (ACTION_RESET.equals(a)) {
@@ -148,10 +155,16 @@ public final class ChargeService extends Service {
     private void check() {
         if (!running) return;
         int p = plugged();
-        if (p != 0 && (live == null || !live.charge)) begin(true, p);              // discharge record is dropped
-        else if (p == 0 && (live == null || live.charge)) {
-            if (live != null && live.size() >= 3) finished = live;                  // keep the charge result
-            begin(false, 0);
+        if (p != 0) {
+            if (live == null || !live.charge) begin(true, p);                       // discharge record is dropped
+        } else {
+            if (live != null && live.charge) {                                      // charge ended: keep it, record no more
+                if (live.size() >= 3) finished = live;
+                live = null;
+                stopSampling();
+                notifyNow();
+            }
+            if (live == null && finished == null) begin(false, 0);                  // before any charge (or after reset)
         }
     }
 
@@ -213,11 +226,15 @@ public final class ChargeService extends Service {
         if (e != null) e.apply();
     }
 
-    private void shutdown() {
+    private void stopSampling() {
         handler.removeCallbacks(tick);
         handler.removeCallbacks(tempTick);
-        if (registered) { unregisterReceiver(receiver); registered = false; }
         if (wake != null && wake.isHeld()) wake.release();
+    }
+
+    private void shutdown() {
+        stopSampling();
+        if (registered) { unregisterReceiver(receiver); registered = false; }
         live = null;
         running = false;
         stopForeground(STOP_FOREGROUND_REMOVE);
@@ -236,14 +253,14 @@ public final class ChargeService extends Service {
     }
 
     private Notification notification() {
-        Session s = live;
+        Session s = live != null ? live : finished;
         String title, text;
         Session.Sample l = s == null ? null : s.last();
         if (l == null) {
             title = getString(R.string.app_name);
             text = getString(R.string.notif_starting);
         } else {
-            title = getString(s.charge ? R.string.notif_charging : R.string.notif_discharging, l.level, s.levelGain());
+            title = getString(s == finished ? R.string.notif_done : s.charge ? R.string.notif_charging : R.string.notif_discharging, l.level, s.levelGain());
             text = getString(s.charge ? R.string.notif_charging_text : R.string.notif_discharging_text,
                     Session.duration(s.elapsedMs()), Session.num(s.shownMah(), "%.1f"), Session.num(s.shownW(), "%.2f"));
         }
@@ -255,15 +272,18 @@ public final class ChargeService extends Service {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK
                                 | Intent.FLAG_ACTIVITY_NO_ANIMATION),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        // Swiping the notification away (allowed on Android 14+) quits the app like the close button.
+        PendingIntent dismiss = PendingIntent.getService(this, 2, new Intent(this, ChargeService.class).setAction(ACTION_DISMISS),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(title)
                 .setContentText(text)
-                .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setContentIntent(open)
+                .setDeleteIntent(dismiss)
                 .addAction(new Notification.Action.Builder(null, getString(R.string.close), close).build());
         if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         return b.build();

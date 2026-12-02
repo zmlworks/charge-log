@@ -90,6 +90,66 @@ public class ChargeServiceTest {
         org.junit.Assert.assertNull(Shadows.shadowOf(nm).getNotification(1));
     }
 
+    private static Intent battery(int plugged) {
+        return new Intent(Intent.ACTION_BATTERY_CHANGED)
+                .putExtra(BatteryManager.EXTRA_LEVEL, 50)
+                .putExtra(BatteryManager.EXTRA_SCALE, 100)
+                .putExtra(BatteryManager.EXTRA_PLUGGED, plugged)
+                .putExtra(BatteryManager.EXTRA_STATUS, Session.STATUS_CHARGING)
+                .putExtra(BatteryManager.EXTRA_VOLTAGE, 4000)
+                .putExtra(BatteryManager.EXTRA_TEMPERATURE, 300);
+    }
+
+    @Test public void unplugKeepsChargeAndRecordsNoDischarge() {
+        Application app = RuntimeEnvironment.getApplication();
+        app.sendStickyBroadcast(battery(1));
+        ServiceController<ChargeService> c = Robolectric.buildService(ChargeService.class, new Intent(app, ChargeService.class));
+        c.create().startCommand(0, 1);
+        assertTrue(ChargeService.live.charge);
+        for (int i = 0; i < 3; i++) {
+            ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        assertTrue(ChargeService.live.size() >= 3);
+        Session charge = ChargeService.live;
+
+        app.sendStickyBroadcast(battery(0));
+        app.sendBroadcast(new Intent(Intent.ACTION_POWER_DISCONNECTED));
+        ShadowLooper.idleMainLooper();
+        assertTrue(ChargeService.live == null);
+        assertTrue(ChargeService.finished == charge);
+        int n = charge.size();
+        ShadowLooper.idleMainLooper(10, java.util.concurrent.TimeUnit.SECONDS);
+        assertTrue("no more samples after the charge ended", charge.size() == n);
+        assertTrue(ChargeService.live == null);
+        ShadowPowerManager spm = Shadows.shadowOf(app.getSystemService(PowerManager.class));
+        assertFalse("wake lock released once recording stopped", spm.getLatestWakeLock().isHeld());
+        assertTrue(ChargeService.running);
+
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        a.update();
+        assertNotNull(findButton(a, a.getString(R.string.reset)));
+        assertNotNull(findButton(a, a.getString(R.string.settings)));
+        assertNotNull(findButton(a, a.getString(R.string.close)));
+        c.destroy();
+    }
+
+    @Test public void swipingNotificationQuitsLikeClose() {
+        Application app = RuntimeEnvironment.getApplication();
+        app.sendStickyBroadcast(battery(1));
+        ServiceController<ChargeService> c = Robolectric.buildService(ChargeService.class, new Intent(app, ChargeService.class));
+        ChargeService svc = c.create().startCommand(0, 1).get();
+        NotificationManager nm = app.getSystemService(NotificationManager.class);
+        Notification n = Shadows.shadowOf(nm).getNotification(1);
+        assertNotNull(n.deleteIntent);
+        assertTrue((n.flags & Notification.FLAG_ONGOING_EVENT) == 0);
+
+        c.withIntent(new Intent(app, ChargeService.class).setAction(ChargeService.ACTION_DISMISS)).startCommand(0, 2);
+        assertFalse(ChargeService.running);
+        assertTrue(ChargeService.userQuit);
+        assertTrue(Shadows.shadowOf(svc).isStoppedBySelf());
+        org.junit.Assert.assertNull(Shadows.shadowOf(nm).getNotification(1));
+    }
+
     @Test public void closeButtonQuitsActivityAndService() {
         Application app = RuntimeEnvironment.getApplication();
         ChargeService.running = true;

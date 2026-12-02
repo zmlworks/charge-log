@@ -70,6 +70,36 @@ public class GraphViewTest {
                 lower > upper * 4);
     }
 
+    /** Dragging a zoomed graph moves it with the finger: finger left shows later samples, finger right earlier ones. */
+    @Test public void dragMovesGraphWithFinger() {
+        Session s = new Session(0, true, 1, Interp.DEFAULT);
+        for (int i = 0; i <= 600; i++) {
+            s.add(new Session.Sample(i * 1000L, 40 + i / 20, 1_000_000, 4000, 300, Session.MISSING, Session.STATUS_CHARGING, true));
+        }
+        GraphView g = new GraphView(RuntimeEnvironment.getApplication());
+        g.setSession(s);
+        int w = 1080, h = 720;
+        g.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+        g.layout(0, 0, w, h);
+        g.draw(new Canvas(Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)));   // onDraw sets the plot edges
+        g.zoom = 4;
+        g.offset = 200_000;
+        drag(g, 800, 400);
+        assertTrue("finger left must move toward the latest sample, offset=" + g.offset, g.offset < 200_000);
+        long after = g.offset;
+        drag(g, 300, 700);
+        assertTrue("finger right must move toward earlier samples, offset=" + g.offset, g.offset > after);
+    }
+
+    private static void drag(View v, float x0, float x1) {
+        long t = android.os.SystemClock.uptimeMillis();
+        v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x0, 300, 0));
+        for (int i = 1; i <= 10; i++) {
+            v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + i * 10, android.view.MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * i / 10, 300, 0));
+        }
+        v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + 120, android.view.MotionEvent.ACTION_UP, x1, 300, 0));
+    }
+
     /** Close to GraphView.C_TEMP (0xFFD28BFF), allowing for anti-alias blends. */
     static boolean isPurple(int p) {
         if (Color.alpha(p) < 80) return false;

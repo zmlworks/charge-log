@@ -21,8 +21,8 @@ final class GraphView extends View {
             C_TEMP = 0xFFD28BFF;
 
     private Session session;
-    private float zoom = 1;      // 1 = whole session
-    private long offset;         // ms between the right edge and the latest sample (0 = follow)
+    float zoom = 1;      // 1 = whole session
+    long offset;         // ms between the right edge and the latest sample (0 = follow)
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG),
             grid = new Paint(), text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float dp;
@@ -61,7 +61,7 @@ final class GraphView extends View {
             @Override public boolean onScroll(MotionEvent e1, MotionEvent e2, float dx, float dy) {
                 long dur = duration();
                 moved = true;
-                if (r > l) offset += (long) (dx / (r - l) * span(dur));
+                if (r > l) offset -= (long) (dx / (r - l) * span(dur));
                 clamp(dur);
                 invalidate();
                 return true;

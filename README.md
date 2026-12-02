@@ -22,11 +22,12 @@
 - 起動するとすぐ記録を始めます。起動しているあいだは記録を止めません (常駐サービス)。
   - 充電器につながっていなければ **放電の記録**。
   - 充電器をつなぐと、それまでの放電の記録は **捨てて** 充電の記録に切り替えます。
-  - 充電器を外すと、その充電の結果を **メモリに残したまま画面に表示** し、裏では新しい放電の記録を始めます。
-    「放電記録を表示」「充電結果を表示」で切り替え。充電結果は、次に充電を始めるか「リセット」するまで残ります。
-- 「リセット」: いまの記録を捨てて最初から記録し直します (充電結果も消えます)。
-- 画面上部または通知の「閉じる」で、記録を止め、通知を消し、アプリを終了します。メモリ上の記録は、プロセスが終わると消えます。
-- ボタン（充電結果／放電記録の切替、リセット、設定、閉じる）は画面上部、グラフの上にあります。
+  - 充電器を外すと、その充電の結果を **メモリに残したまま画面に表示** します。充電のあとの放電は記録しません。
+    充電結果は、次に充電を始めるか「リセット」するまで残ります。
+- 「リセット」: いまの記録を捨てて最初から記録し直します (充電結果も消えます。充電器が外れていれば放電の記録を始めます)。
+- 画面上部または通知の「閉じる」で、記録を止め、通知を消し、アプリを終了します。通知を横にスワイプして消した場合も同じです (Android 14 以降。それ以前の版では、サービスの通知はスワイプで消せません)。メモリ上の記録は、プロセスが終わると消えます。
+- ボタン（リセット、設定、閉じる）は画面上部、グラフの上にあります。
+- グラフは、拡大したあと指でなぞると、指の動きについて動きます (左へなぞると新しい側へ)。
 - グラフ (その下): 上が残量 % と積算 mAh (充電量／使用量)、下が電力 W と電流 A (放電中は放電電力・放電電流を正の値で表示)。
   下のグラフには、取得できた全温度センサーのうち **その時点で最も高い温度** の推移を紫の線で重ねます
   (温度の目盛りは中央の凡例に範囲 (例: 25–45℃) として出します。電力・電流とは別軸なので、線が埋もれても値が読めます)。
@@ -69,7 +70,7 @@
   記憶するのは、充電器なしのサンプルが30回以上あり、その9割以上が同じ符号だったとき。
 - **電圧 (自動)**: 100 未満は V、100000 超は µV、それ以外は mV とみなします。
 - mAh = 電流の台形積分、Wh = 電圧 × 電流 の台形積分 (電池側の値)。
-- 起動中は充電・放電どちらでも WAKE_LOCK を保持し、画面オフでも記録を止めません。
+- 記録しているあいだ (充電中と、充電前の放電) は WAKE_LOCK を保持し、画面オフでも記録を止めません。充電が終わると手放します。
   サンプルの間が 15 秒を超えたときは、その間を `CHARGE_COUNTER` の差で埋めます (非対応の機種では前後の電流から補間)。
   放電の記録には、起こし続けた CPU 分の消費も含まれます。
 - 電流が取れない機種では、mAh に `CHARGE_COUNTER` の差を使います (Wh は「—」)。
@@ -89,7 +90,7 @@ root や非公開 API (`HardwarePropertiesManager` は特権が必要なので�
 |---|---|
 | FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE | 画面を閉じても記録を続けるため (type=specialUse。Android 15 の dataSync の6時間制限を避けるため) |
 | POST_NOTIFICATIONS (13+) | 常駐通知と「閉じる」ボタン (拒否しても記録は動きます) |
-| WAKE_LOCK | 画面オフでも記録を続けるため。起動中は充電・放電どちらでも保持します |
+| WAKE_LOCK | 画面オフでも記録を続けるため。記録しているあいだ保持し、充電が終わると手放します |
 
 INTERNET とストレージ関係の権限は使いません。端末起動時の自動開始もしません。
 
@@ -113,6 +114,8 @@ release 署名用 keystore はリポジトリ外 (`ZML_KEYSTORE_PROPS` または
 - 再起動後は自動で記録しません。
 
 ## 更新履歴
+- **0.4.0**: 拡大したグラフのスクロール方向を、指の動きに合わせる (これまでは逆)。通知をスワイプして消したときも、記録と画面とアプリを終了する。
+  充電が終わったあとの放電は記録しない (充電結果の表示と、それを切り替えるボタンも廃止)。
 - **0.3.1**: 最高温度の推移を下のグラフ（電力・電流）へ移す。起動中は記録を止めない（放電中も WAKE_LOCK を保持。「記録を停止」ボタンは廃止）。
   「閉じる」（画面と通知）で常駐サービス・通知・画面をまとめて終了する。
 - **0.3.0**: 読める温度センサーを集め、同じ数値のものはまとめて、開始時からの変化が大きい順に画面下部へ。従来の「温度」は「バッテリー温度」として同じ位置に残す。
@@ -127,9 +130,9 @@ release 署名用 keystore はリポジトリ外 (`ZML_KEYSTORE_PROPS` または
 
 ## English summary
 Records the battery in memory only (no files, no internet). After launch it logs a discharge session; plugging in
-discards it and starts a charge session; unplugging keeps the finished charge result on screen while a new discharge
-session runs in the background. Recording continues for as long as the app is running (a partial wake lock is held
-while charging or discharging). The Close button on the screen or in the notification stops the service, removes the
+discards it and starts a charge session; unplugging keeps the finished charge result on screen and records nothing more
+(no discharge after a charge). Recording continues for as long as the app is running (a partial wake lock is held
+while charging or discharging). The Close button on the screen or in the notification, or swiping the notification away (Android 14+), stops the service, removes the
 notification and finishes the app. Buttons sit at the top; graphs (level + accumulated mAh; power + current, with the
 highest temperature across sensors overlaid on its own scale) below, with pinch zoom / horizontal scroll / double-tap
 fit. Every readable
